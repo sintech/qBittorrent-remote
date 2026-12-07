@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QList>
 class QSettings;
+class QCheckBox;
 class FileSystemPathLineEdit;
 namespace Remote
 {
@@ -19,6 +20,10 @@ namespace Remote
         QList<std::function<void(QSettings &)>> m_save;
         FileSystemPathLineEdit *m_theme = nullptr;
         QStringList m_originalAppearance;
+#ifdef Q_OS_WIN
+        QCheckBox *m_windowsStartup = nullptr;
+        bool m_originalWindowsStartup = false;
+#endif
         bool m_restartRequired = false;
     };
 }

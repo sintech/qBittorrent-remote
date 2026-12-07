@@ -12,4 +12,10 @@ namespace Remote
     bool registerTorrentHandler(QSettings &userRegistry, const QString &executable);
     bool registerTorrentHandler();
     QUrl defaultApplicationsUrl();
+    bool windowsStartupEnabled(const QSettings &runKey, const QString &executable);
+    bool setWindowsStartup(QSettings &runKey, const QString &executable, bool enabled);
+#ifdef Q_OS_WIN
+    bool windowsStartupEnabled();
+    bool setWindowsStartup(bool enabled);
+#endif
 }

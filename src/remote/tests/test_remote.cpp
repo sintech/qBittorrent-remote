@@ -1330,6 +1330,29 @@ private slots:
         QVERIFY(!decodeActivation(u"{\"version\":2,\"sources\":[]}"_s,decoded));
     }
 
+    void windowsStartupRegistersOnlyTheCurrentExecutable()
+    {
+        QTemporaryDir directory;
+        QSettings runKey(directory.filePath(u"startup.ini"_s), QSettings::IniFormat);
+        const auto remote = u"qBittorrent Remote"_s;
+        const auto original = u"qBittorrent"_s;
+        const auto originalCommand = u"\"other client.exe\""_s;
+        const auto executable = directory.filePath(u"remote client.exe"_s);
+        const auto otherCopy = directory.filePath(u"portable/remote client.exe"_s);
+        runKey.setValue(original, originalCommand);
+
+        QVERIFY(!windowsStartupEnabled(runKey, executable));
+        QVERIFY(setWindowsStartup(runKey, executable, true));
+        QCOMPARE(runKey.value(remote).toString(), QString(u'"' + QDir::toNativeSeparators(executable) + u'"'));
+        QVERIFY(windowsStartupEnabled(runKey, executable));
+        QVERIFY(!windowsStartupEnabled(runKey, otherCopy));
+        QVERIFY(setWindowsStartup(runKey, otherCopy, false));
+        QVERIFY(windowsStartupEnabled(runKey, executable));
+        QVERIFY(setWindowsStartup(runKey, executable, false));
+        QVERIFY(!runKey.contains(remote));
+        QCOMPARE(runKey.value(original).toString(), originalCommand);
+    }
+
     void fileAndMagnetRegistrationPreservesExistingDefaults()
     {
         QTemporaryDir directory;QSettings registry(directory.filePath(u"registry.ini"_s),QSettings::IniFormat);
