@@ -30,7 +30,7 @@ foreach ($attempt in 'installation', 'upgrade') {
     # NSIS requires /D to be the last argument with the directory left unquoted.
     $result = Start-Process -FilePath $Setup -ArgumentList "/S /D=$location" -Wait -PassThru
     if ($result.ExitCode -ne 0) { throw "Silent $attempt failed with exit code $($result.ExitCode)." }
-    $startupValue = Get-ItemPropertyValue $runKey -Name $startupName -ErrorAction SilentlyContinue
+    $startupValue = (Get-Item $runKey).GetValue($startupName)
     if (($attempt -eq 'installation' -and $null -ne $startupValue) -or
         ($attempt -eq 'upgrade' -and $startupValue -ne $startupCommand)) {
         throw "The $attempt did not respect the startup setting."
@@ -60,7 +60,7 @@ $marker = Join-Path $location 'unrelated-user-file.txt'
 Set-Content -LiteralPath $marker 'preserve this file'
 $result = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru
 if ($result.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($result.ExitCode)." }
-if ($null -ne (Get-ItemPropertyValue $runKey -Name $startupName -ErrorAction SilentlyContinue) -or
+if ($null -ne (Get-Item $runKey).GetValue($startupName) -or
     (Get-ItemPropertyValue $runKey -Name qBittorrent) -ne '"C:\Other\qbittorrent.exe"') {
     throw 'Uninstall did not remove only the startup entry for Remote.'
 }
