@@ -32,6 +32,13 @@ start up** in the installer or under **Options > Desktop**. The setting applies
 to the current Windows user. **Start minimized** and **Connect to the last
 selected profile on startup** control what happens after launch.
 
+After merging the release changes into `master`, set `src/remote/VERSION.txt`
+to the next version and push a matching numeric tag, such as `0.1.2`. The
+workflow builds and tests that tagged commit, then creates a draft GitHub release
+with the Windows x64 setup EXE and portable ZIP. Add the release notes and
+publish from GitHub Releases. Rerunning the workflow preserves the description
+and any assets already attached to the draft.
+
 Use **Tools > Connection profiles** to add a named server, its Web UI URL
 (including a reverse-proxy prefix), username/password or API key, and folder
 mappings. **Save** stores changes; **Save and connect** connects the selected

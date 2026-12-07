@@ -2,7 +2,8 @@ name: Remote frontend preview
 
 on:
   push:
-    branches: [master, 'feature/remote-api-5.2.4', 'feature/windows-installer', 'release/0.1.1']
+    branches: [master, 'feature/windows-installer']
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
     paths:
       - 'src/remote/**'
       - 'src/gui/**'
@@ -16,7 +17,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: remote-preview-${{ github.ref }}
@@ -27,30 +27,17 @@ jobs:
     name: Windows x64
     runs-on: windows-2022
     steps:
-      - name: Cancel obsolete builds on this work branch
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const branch = 'feature/remote-api-5.2.4';
-            if (context.ref !== 'refs/heads/' + branch) return;
-            for (const status of ['queued', 'in_progress']) {
-              const {data} = await github.rest.actions.listWorkflowRunsForRepo({
-                ...context.repo, branch, status, per_page: 100
-              });
-              for (const run of data.workflow_runs) {
-                if (run.id >= context.runId) continue;
-                if (run.name !== 'Remote frontend preview' && !run.name.startsWith('CI - ')) continue;
-                try {
-                  await github.rest.actions.cancelWorkflowRun({...context.repo, run_id: run.id});
-                  core.info('Cancelled obsolete run ' + run.id + ': ' + run.name);
-                } catch (error) {
-                  core.warning('Could not cancel run ' + run.id + ': HTTP ' + error.status);
-                }
-              }
-            }
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check release tag against the client version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw src/remote/VERSION.txt).Trim()
+          if ($env:GITHUB_REF_NAME -cne $version) {
+              throw "Tag $env:GITHUB_REF_NAME must match client version $version in src/remote/VERSION.txt."
+          }
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
@@ -69,11 +56,18 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path remote-preview
           Copy-Item build-remote/Release/qbittorrent-remote.exe remote-preview/
-          windeployqt --release --no-translations --no-opengl-sw remote-preview/qbittorrent-remote.exe
+          windeployqt --release --no-translations --no-opengl-sw --no-compiler-runtime remote-preview/qbittorrent-remote.exe
           Copy-Item AUTHORS,COPYING,COPYING.GPLv2 remote-preview/
           Copy-Item COPYING.GPLv3 remote-preview/
           Copy-Item doc/remote-third-party.txt remote-preview/
           Copy-Item doc/remote-client.md remote-preview/README.md
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw 'Visual Studio with x64 C++ tools is required.' }
+          $crt = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
+              Sort-Object { [version] $_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'Could not find the redistributable x64 MSVC runtime DLLs.' }
+          Copy-Item (Join-Path $crt.FullName '*.dll') remote-preview/
       - uses: actions/upload-artifact@v4
         with:
           name: qbittorrent-remote-windows-x64-preview
@@ -81,20 +75,9 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: |
-          Copy-Item remote-preview installer-payload -Recurse
-          Get-ChildItem installer-payload -Filter 'vc_redist*.exe' | Remove-Item
-
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vsPath) { throw 'Visual Studio with x64 C++ tools is required.' }
-          $crt = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
-              Sort-Object { [version] $_.Parent.Parent.Name } -Descending | Select-Object -First 1
-          if (-not $crt) { throw 'Could not find the redistributable x64 MSVC runtime DLLs.' }
-          Copy-Item (Join-Path $crt.FullName '*.dll') installer-payload/
-
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path -LiteralPath $nsis)) { $nsis = (Get-Command makensis.exe).Source }
-          ./dist/windows/build-remote-installer.ps1 -PayloadDirectory installer-payload -OutputDirectory installer -MakeNsis $nsis
+          ./dist/windows/build-remote-installer.ps1 -PayloadDirectory remote-preview -OutputDirectory installer -MakeNsis $nsis
       - name: Test Windows install, upgrade and removal
         shell: pwsh
         run: |
@@ -109,47 +92,48 @@ jobs:
   release:
     name: Create Windows release draft
     needs: build
-    if: startsWith(github.ref, 'refs/heads/release/') && github.event_name == 'push'
+    if: github.ref_type == 'tag' && github.event_name == 'push' && github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: qbittorrent-remote-windows-x64-preview
           path: portable
-      - name: Attach the Windows archive to a draft release
+      - uses: actions/download-artifact@v4
+        with:
+          name: qbittorrent-remote-windows-x64-installer
+          path: installer
+      - name: Attach the installer and portable ZIP to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(cat src/remote/VERSION.txt)
+          version="$GITHUB_REF_NAME"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$GITHUB_REF_NAME" = "release/$version"
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $version already exists."
-            exit 0
-          fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
-            echo "::error::Tag $version already exists. Choose an unused version."
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq '.sha')
+          if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $version now points to a different commit."
             exit 1
-          else
-            status=$?
-            test "$status" -eq 2
           fi
-          archive="qbittorrent-remote-$version-windows-x64.zip"
-          (cd portable && zip -qr "../$archive" .)
-          cat > release-notes.md <<'NOTES'
-          - File selections are applied before starting an uploaded torrent. Folder checkboxes select the files inside and show partial selections.
-          - File icons follow Windows file type associations.
-          - A dialog reports connection failures while the client continues to retry.
-          - Improved compatibility with qBittorrent 5.3.1 (Web API 2.16.2), with continued support for 5.2.4.
-          - About links to the qBittorrent Remote repository.
 
-          The download is a portable Windows x64 ZIP. The interface is based on [qBittorrent](https://github.com/qbittorrent/qBittorrent).
-          NOTES
-          gh release create "$version" "$archive" --draft --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "qBittorrent Remote $version" --notes-file release-notes.md
+          setup="installer/qbittorrent-remote-$version-windows-x64-setup.exe"
+          archive="qbittorrent-remote-$version-windows-x64.zip"
+          test -s "$setup"
+          (cd portable && zip -qr "../$archive" .)
+
+          if release=$(gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft,assets); then
+            if [[ $(jq -r '.isDraft' <<< "$release") != true ]]; then
+              echo "Release $version is already published."
+              exit 0
+            fi
+            for asset in "$setup" "$archive"; do
+              if ! jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$release" >/dev/null; then
+                gh release upload "$version" "$asset" --repo "$GITHUB_REPOSITORY"
+              fi
+            done
+          else
+            gh release create "$version" "$setup" "$archive" --draft --verify-tag \
+              --repo "$GITHUB_REPOSITORY" --title "qBittorrent Remote $version" --notes ''
+          fi
