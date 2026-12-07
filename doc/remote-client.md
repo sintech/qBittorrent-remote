@@ -21,10 +21,11 @@ Run `build-remote/qbittorrent-remote` on Linux, or
 `build-remote/Release/qbittorrent-remote.exe` with a Visual Studio generator.
 The root build also accepts `-DREMOTE_ONLY=ON`.
 The **Remote frontend preview** Actions workflow builds and tests only Windows x64,
-then uploads a portable preview with its Qt DLLs. It runs once per push, caches
-the required Qt archives and cancels obsolete CI runs on the work branch.
-Inherited CI pipelines are limited to master; they do not run for this feature
-branch or its pull request against base/5.2.4.
+then uploads the portable preview and an NSIS installer as separate artifacts.
+The installer includes the x64 Visual C++ runtime DLLs alongside Qt. It installs
+for the current user, offers Start menu and desktop shortcuts, and supports
+silent installation with `/S`. Updating and uninstalling preserve profiles and
+settings. Close the client before updating or uninstalling.
 
 Use **Tools > Connection profiles** to add a named server, its Web UI URL
 (including a reverse-proxy prefix), username/password or API key, and folder
@@ -79,12 +80,11 @@ until connection; each opens the original add dialog in order. Cancel skips that
 source; the standard “never show again” preference still applies. Connection resets
 retain pending sources; uploads are never automatically replayed.
 
-In Options > Desktop, click **Open .torrent files and magnet links with this client**.
-It registers candidates for the current Windows user and opens Windows default-app
-settings. Select qBittorrent Remote for `.torrent` and `MAGNET` there. Existing
-default handlers and UserChoice entries are not overwritten. Registration is an
-immediate OS action initiated by that button; Cancel in Options does not undo it.
-Keep the EXE in a stable folder, or register again after moving it.
+The Windows installer offers to register qBittorrent Remote for `.torrent` files
+and magnet links. For the portable build, use **Open .torrent files and magnet
+links with this client** in **Options > Desktop**. This registers the current EXE
+and opens Windows default-app settings. Select qBittorrent Remote for `.torrent`
+and `MAGNET` there. Register again after moving the portable EXE.
 
 A browser's downloaded `.torrent` opens via the file association. Clicking a
 magnet link uses the protocol association (the browser may ask for confirmation).

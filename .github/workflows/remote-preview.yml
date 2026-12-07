@@ -2,7 +2,7 @@ name: Remote frontend preview
 
 on:
   push:
-    branches: [master, 'feature/remote-api-5.2.4', 'release/0.1.1']
+    branches: [master, 'feature/remote-api-5.2.4', 'feature/windows-installer', 'release/0.1.1']
     paths:
       - 'src/remote/**'
       - 'src/gui/**'
@@ -10,6 +10,7 @@ on:
       - 'src/lang/**'
       - 'src/icons/**'
       - 'doc/assets/remote-icon.svg'
+      - 'dist/windows/**'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -77,6 +78,33 @@ jobs:
         with:
           name: qbittorrent-remote-windows-x64-preview
           path: remote-preview/
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          Copy-Item remote-preview installer-payload -Recurse
+          Get-ChildItem installer-payload -Filter 'vc_redist*.exe' | Remove-Item
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw 'Visual Studio with x64 C++ tools is required.' }
+          $crt = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
+              Sort-Object { [version] $_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'Could not find the redistributable x64 MSVC runtime DLLs.' }
+          Copy-Item (Join-Path $crt.FullName '*.dll') installer-payload/
+
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path -LiteralPath $nsis)) { $nsis = (Get-Command makensis.exe).Source }
+          ./dist/windows/build-remote-installer.ps1 -PayloadDirectory installer-payload -OutputDirectory installer -MakeNsis $nsis
+      - name: Test Windows install, upgrade and removal
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem installer -Filter '*-setup.exe').FullName
+          ./dist/windows/test-remote-installer.ps1 -Setup $setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qbittorrent-remote-windows-x64-installer
+          path: installer/*-setup.exe
+          if-no-files-found: error
 
   release:
     name: Create Windows release draft
