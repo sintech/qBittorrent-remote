@@ -238,13 +238,36 @@ Window::Window(QWidget *parent, QNetworkAccessManager *network)
     connect(&m_client, &Client::connectedChanged, this, [this](const bool connected)
     {
         updateActions();
-        if (!connected) m_openingSource=false;
-        if (connected)
+        if (!connected)
         {
+            m_openingSource = false;
+        }
+        else
+        {
+            m_connectionWarningShown = false;
+            if (m_connectionWarning)
+                m_connectionWarning->close();
             m_sourceConnectionRequested = false;
             statusBar()->clearMessage();
             QTimer::singleShot(0,this,&Window::processPendingSources);
         }
+    });
+    connect(&m_client, &Client::connectionFailed, this, [this](const QString &message)
+    {
+        if (m_connectionWarningShown)
+            return;
+        m_connectionWarningShown = true;
+
+        // Show a modal dialog without blocking network retries in a nested event loop.
+        auto *warning = new QMessageBox(QMessageBox::Warning, tr("Connection to server failed"),
+            tr("No connection to the qBittorrent server."), QMessageBox::Ok, this);
+        warning->setObjectName(u"remoteConnectionWarning"_s);
+        warning->setTextFormat(Qt::PlainText);
+        warning->setInformativeText(message);
+        warning->setAttribute(Qt::WA_DeleteOnClose);
+        warning->setWindowModality(Qt::ApplicationModal);
+        m_connectionWarning = warning;
+        warning->show();
     });
     connect(&m_client, &Client::statusChanged, this, [this](const QString &message)
     {
@@ -263,6 +286,9 @@ Window::Window(QWidget *parent, QNetworkAccessManager *network)
     connect(&m_client, &Client::syncReceived, this, &Window::applySync);
     connect(&m_client, &Client::reset, this, [this]
     {
+        m_connectionWarningShown = false;
+        if (m_connectionWarning)
+            m_connectionWarning->close();
         for (auto *menu : findChildren<QMenu *>()) menu->close();
         m_openingSource = false;
         for (auto *dialog : findChildren<AddNewTorrentDialog *>())
@@ -618,6 +644,7 @@ void Window::showAddDialog(const QString &source, bool file, bool forceDialog, c
         if (!document.isObject()) { m_openingSource = false; QMessageBox::warning(this, tr("Add torrent"), tr("Could not load server download defaults.")); return; }
         auto preferences = document.object();
         preferences.insert(u"remote_server"_s, server.toString());
+        preferences.insert(u"remote_webapi_version"_s, m_client.webApiVersion());
         const auto connection = m_client.connectionGeneration();
         if (handleDuplicateSource(source, file, preferences, metadata))
         {

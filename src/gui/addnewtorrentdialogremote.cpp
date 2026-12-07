@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileIconProvider>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QSplitter>
 #include <QInputDialog>
@@ -16,6 +17,7 @@
 #include <QSettings>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
+#include <QVersionNumber>
 #include "gui/lineedit.h"
 #include "ui_addnewtorrentdialog.h"
 using namespace Qt::StringLiterals;
@@ -77,6 +79,12 @@ AddNewTorrentDialog::AddNewTorrentDialog(const QString &source, const QJsonObjec
     m_ui->stopConditionComboBox->setEnabled(m_ui->startTorrentCheckBox->isChecked());
     const auto layout = preferences.value(u"torrent_content_layout"_s).toString();
     m_ui->contentLayoutComboBox->setCurrentIndex(layout == u"Subfolder" ? 1 : layout == u"NoSubfolder" ? 2 : 0);
+    if (QVersionNumber::fromString(preferences.value(u"remote_webapi_version"_s).toString())
+        >= QVersionNumber(2, 16, 0))
+    {
+        m_ui->skipCheckingCheckBox->setText(tr("Seed mode"));
+        m_ui->skipCheckingCheckBox->setToolTip(tr("Use this when all files are already complete. The server verifies each piece when a peer first requests it."));
+    }
     m_ui->doNotDeleteTorrentCheckBox->hide();
     m_ui->progMetaLoading->hide(); m_ui->buttonSave->hide();
     m_ui->lblMetaLoading->setText(tr("Metadata will be available after adding the torrent to the server."));
@@ -101,6 +109,7 @@ AddNewTorrentDialog::AddNewTorrentDialog(const QString &source, const QJsonObjec
             m_ui->labelCommentData->setText(metadata.comment);
             auto *model = m_ui->contentTreeView->sourceModel();
             QFileIconProvider icons;
+            icons.setOptions(QFileIconProvider::DontUseCustomDirectoryIcons);
             qint64 total = 0;
             for (int i = 0; i < metadata.files.size(); ++i)
             {
@@ -115,13 +124,15 @@ AddNewTorrentDialog::AddNewTorrentDialog(const QString &source, const QJsonObjec
                         QList<QStandardItem *> row;
                         for (int c = 0; c < 6; ++c) row.append(new QStandardItem);
                         folder = row.first(); folder->setText(parts[j]); folder->setIcon(icons.icon(QFileIconProvider::Folder)); folder->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+                        folder->setCheckable(true);
+                        folder->setCheckState(Qt::Checked);
                         parent->appendRow(row);
                     }
                     parent = folder;
                 }
                 QList<QStandardItem *> row;
                 for (int c = 0; c < 6; ++c) { auto *item = new QStandardItem; item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable); row.append(item); }
-                row[0]->setText(parts.last()); row[0]->setIcon(icons.icon(QFileIconProvider::File)); row[0]->setData(i, Qt::UserRole + 2); row[0]->setCheckable(true); row[0]->setCheckState(Qt::Checked);
+                row[0]->setText(parts.last()); row[0]->setIcon(icons.icon(QFileInfo(parts.last()))); row[0]->setData(i, Qt::UserRole + 2); row[0]->setCheckable(true); row[0]->setCheckState(Qt::Checked);
                 row[1]->setText(Remote::TorrentModel::size(metadata.sizes[i])); row[1]->setData(metadata.sizes[i], Qt::UserRole);
                 row[3]->setText(TorrentContentWidget::tr("Normal")); row[3]->setData(1, Qt::UserRole);
                 parent->appendRow(row); total += metadata.sizes[i];
@@ -132,17 +143,38 @@ AddNewTorrentDialog::AddNewTorrentDialog(const QString &source, const QJsonObjec
             {
                 const QScopedValueRollback<bool> updating(m_updatingPriorities, true);
                 const QString label = priority == 0 ? TorrentContentWidget::tr("Do not download") : priority == 7 ? TorrentContentWidget::tr("Maximum") : priority == 6 ? TorrentContentWidget::tr("High") : TorrentContentWidget::tr("Normal");
-                const std::function<void(const QModelIndex &)> visit = [&](const QModelIndex &index)
+                const auto checkState = priority ? Qt::Checked : Qt::Unchecked;
+                const auto visit = [&](QStandardItem *item, const auto &self) -> void
                 {
-                    auto *item = model->itemFromIndex(index);
+                    item->setCheckState(checkState);
                     if (item->data(Qt::UserRole + 2).isValid())
                     {
-                        item->setCheckState(priority ? Qt::Checked : Qt::Unchecked);
-                        auto *cell = model->itemFromIndex(index.siblingAtColumn(3)); cell->setText(label); cell->setData(priority, Qt::UserRole);
+                        auto *cell = model->itemFromIndex(item->index().siblingAtColumn(3));
+                        cell->setText(label);
+                        cell->setData(priority, Qt::UserRole);
                     }
-                    for (int child = 0; child < model->rowCount(index); ++child) visit(model->index(child, 0, index));
+                    for (int child = 0; child < item->rowCount(); ++child)
+                        self(item->child(child), self);
                 };
-                for (const auto &index : rows) visit(index);
+                for (const auto &index : rows)
+                {
+                    auto *item = model->itemFromIndex(index);
+                    visit(item, visit);
+                    for (auto *parent = item->parent(); parent; parent = parent->parent())
+                    {
+                        const auto firstState = parent->child(0)->checkState();
+                        auto combinedState = firstState;
+                        for (int child = 1; child < parent->rowCount(); ++child)
+                        {
+                            if (parent->child(child)->checkState() != firstState)
+                            {
+                                combinedState = Qt::PartiallyChecked;
+                                break;
+                            }
+                        }
+                        parent->setCheckState(combinedState);
+                    }
+                }
             };
             m_ui->buttonSelectAll->setEnabled(true); m_ui->buttonSelectNone->setEnabled(true);
             const auto allRows = [model] { QModelIndexList rows; for (int i = 0; i < model->rowCount(); ++i) rows.append(model->index(i, 0)); return rows; };

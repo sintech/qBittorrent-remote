@@ -11,7 +11,7 @@ The client checks both the qBittorrent version and the Web API version on connec
 | Server family | Reference server | Web API |
 | --- | --- | --- |
 | qBittorrent 5.2.x | 5.2.4 | 2.15.1 |
-| qBittorrent 5.3.x | 5.3.0 | 2.16.2 |
+| qBittorrent 5.3.x | 5.3.0, 5.3.1 | 2.16.2 |
 
 The reference versions were checked against upstream source and automated API fixtures.
 

@@ -50,6 +50,7 @@ namespace Remote
     signals:
         void connectedChanged(bool connected);
         void statusChanged(const QString &message);
+        void connectionFailed(const QString &message);
         void errorOccurred(const QString &message);
         void requestFailed(const QString &method);
         void syncReceived(const QJsonObject &data);
@@ -59,6 +60,9 @@ namespace Remote
         using Callback = std::function<void(const QByteArray &)>;
         void request(const QString &method, const QUrlQuery &parameters, bool post,
             Callback callback, bool mutation = false, QHttpMultiPart *multipart = nullptr, bool optional = false);
+        QUrlQuery addParameters(QUrlQuery parameters) const;
+        void waitForAddedTorrent(const QString &id, const QMap<int, QStringList> &priorities,
+            bool start, int attempts);
         void applyFilePriorities(const QString &hash, QMap<int, QStringList> priorities, bool start);
         void invalidateRequests();
         void authenticate();

@@ -365,6 +365,7 @@ void Properties::showContent(const QJsonArray &files)
     const QScopedValueRollback<bool> updating(m_updatingFiles, true);
     m_filePaths.clear();
     QFileIconProvider icons;
+    icons.setOptions(QFileIconProvider::DontUseCustomDirectoryIcons);
     QSet<QString> wanted;
     auto *root = m_files->invisibleRootItem();
     for (const auto value : files)

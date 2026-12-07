@@ -25,6 +25,7 @@
 #include <QComboBox>
 #include <QHeaderView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QLocale>
 #include <QStandardItemModel>
 #include <QAbstractItemView>
@@ -992,6 +993,126 @@ private slots:
         const auto screenshot=qEnvironmentVariable("REMOTE_SCREENSHOT_PATH"); if(!screenshot.isEmpty()) QVERIFY(dialog.grab().save(screenshot+u".add.png"));
     }
 
+    void addDialogFolderCheckboxesFollowTheirFiles()
+    {
+        QTemporaryDir directory;
+        QFile torrent(directory.filePath(u"sample.torrent"_s));
+        QVERIFY(torrent.open(QIODevice::WriteOnly));
+        torrent.write("d4:infod5:filesld6:lengthi1e4:pathl6:nested5:a.txteed6:lengthi2e4:pathl5:b.pdfeee"
+            "4:name4:root6:pieces20:01234567890123456789ee");
+        torrent.close();
+        AddNewTorrentDialog dialog(torrent.fileName(), {}, {}, nullptr, true);
+        auto *model = dialog.findChild<TorrentContentWidget *>()->sourceModel();
+        const auto root = model->index(0, 0);
+        QVERIFY(root.isValid());
+        const auto nested = model->index(0, 0, root);
+        const auto file = model->index(0, 0, nested);
+        QVERIFY(model->flags(root).testFlag(Qt::ItemIsUserCheckable));
+        QVERIFY(model->flags(nested).testFlag(Qt::ItemIsUserCheckable));
+        QVERIFY(file.isValid());
+        QCOMPARE(root.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+
+        model->setData(file, Qt::Unchecked, Qt::CheckStateRole);
+        QCOMPARE(nested.data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+        QCOMPARE(root.data(Qt::CheckStateRole).toInt(), int(Qt::PartiallyChecked));
+        QCOMPARE(dialog.filePriorities().value(0), QStringList{u"0"_s});
+
+        model->setData(root, Qt::Unchecked, Qt::CheckStateRole);
+        QCOMPARE(dialog.filePriorities().value(0), (QStringList{u"0"_s, u"1"_s}));
+        model->setData(root, Qt::Checked, Qt::CheckStateRole);
+        QVERIFY(dialog.filePriorities().isEmpty());
+        QCOMPARE(file.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+    }
+
+    void connectionWarningIsModalAndCanRecover()
+    {
+        Network network;
+        network.responses[u"/qbt/api/v2/app/version"_s] = {"", 503};
+        Window window(nullptr, &network);
+        window.show();
+        window.client()->connectToServer(keyConnection());
+
+        const auto warning = [&window] { return window.findChild<QMessageBox *>(u"remoteConnectionWarning"_s); };
+        QTRY_VERIFY(warning() && warning()->isVisible());
+        QCOMPARE(warning()->windowModality(), Qt::ApplicationModal);
+        warning()->accept();
+        QTRY_VERIFY(!warning());
+        QTest::qWait(1200);
+        QVERIFY(!warning());
+
+        network.responses.remove(u"/qbt/api/v2/app/version"_s);
+        QTRY_VERIFY(window.client()->isConnected());
+        QVERIFY(!warning());
+    }
+
+    void qbt531UsesReturnedTorrentIdAndAppliesPrioritiesBeforeStart()
+    {
+        Network network;
+        network.responses[u"/qbt/api/v2/auth/login"_s] = {"", 204};
+        network.responses[u"/qbt/api/v2/app/version"_s] = {"v5.3.1"};
+        network.responses[u"/qbt/api/v2/app/webapiVersion"_s] = {"2.16.2"};
+        network.responses[u"/qbt/api/v2/torrents/add"_s] =
+            {"{\"success_count\":1,\"failure_count\":0,\"pending_count\":0,\"added_torrent_ids\":[\"server-id\"]}"};
+        network.responses[u"/qbt/api/v2/torrents/info"_s] = {"[]"};
+        network.responses[u"/qbt/api/v2/torrents/filePrio"_s] = {"", 204};
+
+        Client client(nullptr, &network);
+        auto connection = keyConnection();
+        connection.apiKey.clear();
+        connection.username = u"test"_s;
+        connection.password = u"password"_s;
+        client.connectToServer(connection);
+        QTRY_VERIFY(client.isConnected());
+
+        QTemporaryDir directory;
+        QFile file(directory.filePath(u"upload.torrent"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("test torrent bytes");
+        file.close();
+        QUrlQuery form;
+        form.addQueryItem(u"stopped"_s, u"false"_s);
+        form.addQueryItem(u"skip_checking"_s, u"true"_s);
+        client.addTorrentFile(file.fileName(), form, u"local-id"_s, {{0, {u"1"_s}}});
+
+        const auto count = [&network](QStringView method)
+        {
+            return std::count_if(network.sent.cbegin(), network.sent.cend(), [method](const auto &sent)
+            { return sent.request.url().path().endsWith(method); });
+        };
+        QTRY_VERIFY(count(u"torrents/info") > 0);
+        QCOMPARE(count(u"torrents/filePrio"), 0);
+        QCOMPARE(count(u"torrents/start"), 0);
+        network.responses[u"/qbt/api/v2/torrents/info"_s] = {"[{\"hash\":\"server-id\"}]"};
+        QTRY_COMPARE(count(u"torrents/start"), 1);
+
+        QStringList mutations;
+        for (const auto &sent : network.sent)
+        {
+            if (sent.operation != QNetworkAccessManager::PostOperation)
+                continue;
+            const auto method = sent.request.url().path().section(u'/', -1);
+            if (method == u"login")
+                continue;
+            mutations.append(method);
+            if (method == u"add")
+            {
+                QVERIFY(sent.body.contains("name=\"stopped\"\r\n\r\ntrue"));
+                QVERIFY(sent.body.contains("name=\"seedMode\"\r\n\r\ntrue"));
+                QVERIFY(!sent.body.contains("skip_checking"));
+            }
+            if (method == u"filePrio")
+            {
+                const QUrlQuery query(QString::fromUtf8(sent.body));
+                QCOMPARE(query.queryItemValue(u"hash"_s), u"server-id"_s);
+                QCOMPARE(query.queryItemValue(u"id"_s), u"1"_s);
+                QCOMPARE(query.queryItemValue(u"priority"_s), u"0"_s);
+            }
+            if (method == u"start")
+                QCOMPARE(QUrlQuery(QString::fromUtf8(sent.body)).queryItemValue(u"hashes"_s), u"server-id"_s);
+        }
+        QCOMPARE(mutations, (QStringList{u"add"_s, u"filePrio"_s, u"start"_s}));
+    }
+
     void multipartAddPreservesServerOptionsAndFilePriorities()
     {
         Network network; network.responses.insert(u"/qbt/api/v2/torrents/add"_s,{"Ok."});
@@ -1327,6 +1448,7 @@ private slots:
         QTest::newRow("5.2.0")<<u"v5.2.0"_s<<u"2.15.1"_s<<true;
         QTest::newRow("5.2.4")<<u"v5.2.4"_s<<u"2.15.1"_s<<true;
         QTest::newRow("5.3.0")<<u"v5.3.0"_s<<u"2.16.2"_s<<true;
+        QTest::newRow("5.3.1")<<u"v5.3.1"_s<<u"2.16.2"_s<<true;
         QTest::newRow("5.3.patch")<<u"5.3.12"_s<<u"2.16.3"_s<<true;
         QTest::newRow("old-server")<<u"v4.6.0"_s<<u"2.15.1"_s<<false;
         QTest::newRow("new-major-api")<<u"v5.3.0"_s<<u"3.0.0"_s<<false;

@@ -2,10 +2,13 @@
 #include "client.h"
 #include "profiles.h"
 
+#include <algorithm>
+
 #include <QFile>
 #include <QFileInfo>
 #include <QHttpMultiPart>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QNetworkCookieJar>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -151,7 +154,8 @@ void Client::request(const QString &method, const QUrlQuery &parameters, const b
                 return;
             }
             // Do not include response bodies/URLs: a proxy may echo credentials.
-            QString message = tr("Request %1 failed (HTTP %2).").arg(method).arg(status);
+            QString message = (status == 0) ? tr("Could not reach the server for %1.").arg(method)
+                : tr("Request %1 failed (HTTP %2).").arg(method).arg(status);
             if (mutation)
                 message += u' ' + tr("It was not retried. Refresh the list before repeating the operation.");
             emit requestFailed(method);
@@ -173,6 +177,8 @@ void Client::request(const QString &method, const QUrlQuery &parameters, const b
                 setConnected(false);
                 retry();
             }
+            if (!m_connected)
+                emit connectionFailed(message);
             return;
         }
         callback(reply->readAll());
@@ -193,7 +199,9 @@ void Client::authenticate()
                 if (!supportsVersions(m_serverVersion, m_webApiVersion))
                 {
                     m_running = false;
-                    emit errorOccurred(tr("Unsupported server/API combination: %1 / %2. Requires qBittorrent 5.2.x or 5.3.x with Web API 2.15.1 or later in the 2.x family.").arg(m_serverVersion,m_webApiVersion));
+                    const auto message = tr("Unsupported server/API combination: %1 / %2. Requires qBittorrent 5.2.x or 5.3.x with Web API 2.15.1 or later in the 2.x family.").arg(m_serverVersion, m_webApiVersion);
+                    emit errorOccurred(message);
+                    emit connectionFailed(message);
                     return;
                 }
                 m_authenticated = true;
@@ -212,10 +220,14 @@ void Client::authenticate()
     form.addQueryItem(u"password"_s, m_connection.password);
     request(u"auth/login"_s, form, true, [this, checkVersion](const QByteArray &body)
     {
-        if (body.trimmed() != "Ok.")
+        // Web API 2.16 returns an empty success response after starting the session.
+        // Confirm the session with the authenticated version and sync requests.
+        if (!body.isEmpty() && body.trimmed() != "Ok.")
         {
             m_running = false; // Wrong credentials must not cause an IP ban through retries.
-            emit errorOccurred(tr("Authentication failed. Check the username and password."));
+            const auto message = tr("Authentication failed. Check the username and password.");
+            emit errorOccurred(message);
+            emit connectionFailed(message);
             return;
         }
         checkVersion();
@@ -240,7 +252,9 @@ void Client::poll()
         {
             m_authenticated = false;
             setConnected(false);
-            emit errorOccurred(tr("The server returned an invalid synchronization response."));
+            const auto message = tr("The server returned an invalid synchronization response.");
+            emit errorOccurred(message);
+            emit connectionFailed(message);
             retry();
             return;
         }
@@ -270,12 +284,25 @@ void Client::command(const QString &method, const QUrlQuery &parameters)
         emit errorOccurred(tr("The server is disconnected. The command was not sent."));
         return;
     }
-    request(method, parameters, true, [this, method](const QByteArray &body)
+    const auto form = (method == u"torrents/add") ? addParameters(parameters) : parameters;
+    request(method, form, true, [this, method](const QByteArray &body)
     {
         if ((method == u"torrents/add") && (body.trimmed() == "Fails."))
             emit errorOccurred(tr("The server could not add the torrent."));
         m_pollTimer.start(0);
     }, true);
+}
+
+QUrlQuery Client::addParameters(QUrlQuery parameters) const
+{
+    if (QVersionNumber::fromString(m_webApiVersion) >= QVersionNumber(2, 16, 0)
+        && parameters.hasQueryItem(u"skip_checking"_s))
+    {
+        const auto value = parameters.queryItemValue(u"skip_checking"_s);
+        parameters.removeAllQueryItems(u"skip_checking"_s);
+        parameters.addQueryItem(u"seedMode"_s, value);
+    }
+    return parameters;
 }
 
 void Client::addTorrentFile(const QString &path, const QUrlQuery &parameters, const QString &hash, const QMap<int, QStringList> &priorities)
@@ -297,7 +324,7 @@ void Client::addTorrentFile(const QString &path, const QUrlQuery &parameters, co
     part.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-bittorrent"_s);
     part.setBodyDevice(file);
     multipart->append(part);
-    auto options = parameters;
+    auto options = addParameters(parameters);
     const bool stagePriorities = !hash.isEmpty() && !priorities.isEmpty();
     const bool startAfterPriorities = stagePriorities && parameters.queryItemValue(u"stopped"_s) != u"true";
     if (stagePriorities)
@@ -314,10 +341,22 @@ void Client::addTorrentFile(const QString &path, const QUrlQuery &parameters, co
     }
     request(u"torrents/add"_s, {}, true, [this, hash, priorities, stagePriorities, startAfterPriorities](const QByteArray &body)
     {
-        if (body.trimmed() == "Fails.")
-            emit errorOccurred(tr("The server could not add the torrent."));
-        if (body.trimmed() == "Ok." && stagePriorities)
-            applyFilePriorities(hash, priorities, startAfterPriorities);
+        const auto result = QJsonDocument::fromJson(body).object();
+        const auto ids = result.value(u"added_torrent_ids"_s).toArray();
+        // One file was uploaded. Use the server's ID, especially for hybrid torrents.
+        const QString addedId = (body.trimmed() == "Ok.") ? hash
+            : ((ids.size() == 1) ? ids.at(0).toString() : QString());
+        if (body.trimmed() == "Fails." || (stagePriorities && addedId.isEmpty()))
+        {
+            emit errorOccurred(tr("The server did not confirm the added torrent. File priorities were not applied."));
+        }
+        else if (stagePriorities)
+        {
+            if (ids.isEmpty())
+                applyFilePriorities(addedId, priorities, startAfterPriorities);
+            else
+                waitForAddedTorrent(addedId, priorities, startAfterPriorities, 20);
+        }
         m_pollTimer.start(0);
     }, true, multipart);
 }
@@ -343,6 +382,40 @@ void Client::createCategoryAndAssign(const QString &category, const QStringList 
         QUrlQuery assign; assign.addQueryItem(u"category"_s, category); assign.addQueryItem(u"hashes"_s, hashes.join(u'|'));
         command(u"torrents/setCategory"_s, assign);
     }, true);
+}
+
+void Client::waitForAddedTorrent(const QString &id, const QMap<int, QStringList> &priorities,
+    const bool start, const int attempts)
+{
+    // torrents/add can return an ID before libtorrent has finished loading the file.
+    QUrlQuery query;
+    query.addQueryItem(u"hashes"_s, id);
+    get(u"torrents/info"_s, query, [this, id, priorities, start, attempts](const QByteArray &body)
+    {
+        const auto response = QJsonDocument::fromJson(body);
+        const auto torrents = response.array();
+        const bool present = std::any_of(torrents.cbegin(), torrents.cend(), [&id](const QJsonValue &torrent)
+        {
+            return torrent.toObject().value(u"hash"_s).toString() == id;
+        });
+        if (present)
+        {
+            applyFilePriorities(id, priorities, start);
+        }
+        else if (response.isArray() && attempts > 1)
+        {
+            const auto generation = m_generation;
+            QTimer::singleShot(500, this, [this, id, priorities, start, attempts, generation]
+            {
+                if (m_connected && generation == m_generation)
+                    waitForAddedTorrent(id, priorities, start, attempts - 1);
+            });
+        }
+        else
+        {
+            emit errorOccurred(tr("The server has not made the added torrent available. Check its file priorities before starting it."));
+        }
+    });
 }
 
 void Client::applyFilePriorities(const QString &hash, QMap<int, QStringList> priorities, const bool start)

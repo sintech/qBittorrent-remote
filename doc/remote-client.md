@@ -1,7 +1,7 @@
 # Native remote frontend — first preview
 
 This experimental frontend targets qBittorrent **5.2.x and 5.3.x** Web API servers
-(protocol fixtures include 5.2.4 / API 2.15.1 and 5.3.0 / API 2.16.2). It uses the unchanged upstream
+(protocol fixtures include 5.2.4 / API 2.15.1 and 5.3.0 and 5.3.1 / API 2.16.2). It uses the unchanged upstream
 `src/gui/mainwindow.ui` and `src/gui/properties/propertieswidget.ui`, together
 with the actual upstream widget classes and theme system. It does not embed
 a browser and does not start a local BitTorrent session.
@@ -274,7 +274,7 @@ identifies the supported protocol family, not a guarantee of all future changes.
 | Upstream source contract | Web API | Validation |
 | --- | --- | --- |
 | 5.2.4 | 2.15.1 | Source review and network/widget fixtures |
-| 5.3.0 | 2.16.2 | Source comparison and network/widget fixtures |
+| 5.3.0, 5.3.1 | 2.16.2 | Source comparison and network/widget fixtures |
 
 Sources compared: upstream pinned 5.2.4 commit
 `a1e4649cb8ae581925acc161dbab5cbc6584c542` and `release-5.3.0`, including search,
@@ -283,7 +283,10 @@ log records retain the same fields. Extra 5.3 fields are ignored; absent optiona
 fields such as publication dates remain empty. All mutations use POST, including
 `search/downloadTorrent`, which 5.3 explicitly requires. Successful empty 200/204
 responses are accepted for writes. Sync revision deltas/full snapshots use the
-existing adapter. No local live 5.3 server was launched; fixtures and source
+existing adapter. The 5.3.1 login and upload fixtures exercise empty successful
+login responses, the `seedMode` parameter, and applying file priorities to the
+torrent ID returned by the server before starting a transfer.
+No local live 5.3 server was launched; fixtures and source
 comparison do not replace a check against a user's real deployment.
 
 

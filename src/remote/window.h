@@ -30,6 +30,7 @@ class QDropEvent;
 class QMoveEvent;
 class QResizeEvent;
 class QHideEvent;
+class QMessageBox;
 class AddNewTorrentDialog;
 class FileSystemPathEdit;
 
@@ -126,6 +127,8 @@ namespace Remote
         Properties *m_properties = nullptr;
         QComboBox *m_filterColumn = nullptr;
         StatusBar *m_nativeStatus = nullptr;
+        QPointer<QMessageBox> m_connectionWarning;
+        bool m_connectionWarningShown = false;
         QTimer m_detailsTimer;
         QJsonObject m_categories;
         QSet<QString> m_tags;
