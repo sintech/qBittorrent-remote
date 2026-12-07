@@ -2,7 +2,7 @@ name: Remote frontend preview
 
 on:
   push:
-    branches: [master, 'feature/remote-api-5.2.4']
+    branches: [master, 'feature/remote-api-5.2.4', 'release/**']
     paths:
       - 'src/remote/**'
       - 'src/gui/**'
@@ -79,9 +79,9 @@ jobs:
           path: remote-preview/
 
   release:
-    name: Publish Windows release
+    name: Create Windows release draft
     needs: build
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/heads/release/') && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -93,13 +93,14 @@ jobs:
         with:
           name: qbittorrent-remote-windows-x64-preview
           path: portable
-      - name: Publish versioned archive
+      - name: Attach the Windows archive to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$(cat src/remote/VERSION.txt)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "release/$version"
           if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $version already exists."
             exit 0
@@ -114,14 +115,13 @@ jobs:
           archive="qbittorrent-remote-$version-windows-x64.zip"
           (cd portable && zip -qr "../$archive" .)
           cat > release-notes.md <<'NOTES'
-          Native desktop client for an unmodified qBittorrent or qbittorrent-nox server with Web UI enabled.
+          - File selections are applied before starting an uploaded torrent. Folder checkboxes select the files inside and show partial selections.
+          - File icons follow Windows file type associations.
+          - A dialog reports connection failures while the client continues to retry.
+          - Improved compatibility with qBittorrent 5.3.1 (Web API 2.16.2), with continued support for 5.2.4.
+          - About links to the qBittorrent Remote repository.
 
-          - Portable Windows x64 build with Qt libraries.
-          - Supports qBittorrent 5.2.x and 5.3.x with Web API 2.x from 2.15.1.
-          - Manage transfers, add torrents, search using server plugins, and view the server log.
-          - Includes server path suggestions, recent paths, and tracker merge prompts for recognized duplicates.
-
-          The interface is based on [qBittorrent 5.2.4](https://github.com/qbittorrent/qBittorrent).
+          The download is a portable Windows x64 ZIP. The interface is based on [qBittorrent](https://github.com/qbittorrent/qBittorrent).
           NOTES
-          gh release create "$version" "$archive" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$version" "$archive" --draft --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "qBittorrent Remote $version" --notes-file release-notes.md
