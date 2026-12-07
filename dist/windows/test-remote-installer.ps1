@@ -15,6 +15,8 @@ $existingMagnet = Get-ItemPropertyValue "$classes\magnet\shell\open\command" -Na
 
 New-Item $settingsKey -Force | Out-Null
 Set-ItemProperty $settingsKey -Name InstallerSmokeTest -Value 'preserve settings'
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES = '1'
 foreach ($attempt in 'installation', 'upgrade') {
     # NSIS requires /D to be the last argument with the directory left unquoted.
     $result = Start-Process -FilePath $Setup -ArgumentList "/S /D=$location" -Wait -PassThru
@@ -32,8 +34,11 @@ foreach ($attempt in 'installation', 'upgrade') {
             throw "The $attempt is missing $name."
         }
     }
-    $env:QT_QPA_PLATFORM = 'offscreen'
-    $result = Start-Process -FilePath $app -ArgumentList '--version' -WorkingDirectory $location -Wait -PassThru
+    $result = Start-Process -FilePath $app -ArgumentList '--version' -WorkingDirectory $location -PassThru
+    if (-not $result.WaitForExit(30000)) {
+        $result.Kill()
+        throw 'Installed executable timed out during startup.'
+    }
     if ($result.ExitCode -ne 0) { throw "Installed executable failed with exit code $($result.ExitCode)." }
 }
 
