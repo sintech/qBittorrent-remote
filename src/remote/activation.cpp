@@ -14,6 +14,58 @@
 #include <shlobj.h>
 #endif
 using namespace Qt::StringLiterals;
+
+namespace
+{
+    // Keep the entry name and command in sync with qbittorrent-remote.nsi.
+    const auto STARTUP_ENTRY = u"qBittorrent Remote"_s;
+#ifdef Q_OS_WIN
+    const auto STARTUP_KEY = u"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"_s;
+#endif
+
+    QString startupCommand(const QString &executable)
+    {
+        return u'"' + QDir::toNativeSeparators(executable) + u'"';
+    }
+}
+
+bool Remote::windowsStartupEnabled(const QSettings &runKey, const QString &executable)
+{
+    return runKey.value(STARTUP_ENTRY).toString().compare(startupCommand(executable), Qt::CaseInsensitive) == 0;
+}
+
+bool Remote::setWindowsStartup(QSettings &runKey, const QString &executable, const bool enabled)
+{
+    if (enabled)
+    {
+        const auto command = startupCommand(executable);
+        if (!QFileInfo(executable).isAbsolute() || executable.contains(u'"') || (command.size() > 260))
+            return false;
+        runKey.setValue(STARTUP_ENTRY, command);
+    }
+    else if (windowsStartupEnabled(runKey, executable))
+    {
+        runKey.remove(STARTUP_ENTRY);
+    }
+
+    runKey.sync();
+    return runKey.status() == QSettings::NoError;
+}
+
+#ifdef Q_OS_WIN
+bool Remote::windowsStartupEnabled()
+{
+    const QSettings runKey(STARTUP_KEY, QSettings::Registry64Format);
+    return windowsStartupEnabled(runKey, QCoreApplication::applicationFilePath());
+}
+
+bool Remote::setWindowsStartup(const bool enabled)
+{
+    QSettings runKey(STARTUP_KEY, QSettings::Registry64Format);
+    return setWindowsStartup(runKey, QCoreApplication::applicationFilePath(), enabled);
+}
+#endif
+
 Remote::Sources Remote::normalizeSources(const QStringList &values, const QString &workingDirectory)
 {
     Sources result;

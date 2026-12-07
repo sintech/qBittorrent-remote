@@ -102,6 +102,12 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent), m_originalApp
     check(list,tr("Alternate row colors"),u"remote/list/alternateRows"_s,false);
     check(list,tr("Confirm torrent removal"),u"remote/list/confirmRemoval"_s,true);
     auto *desktop = page(tr("Desktop"));
+#ifdef Q_OS_WIN
+    m_originalWindowsStartup = windowsStartupEnabled();
+    m_windowsStartup = new QCheckBox(tr("Start qBittorrent Remote on Windows start up"), this);
+    m_windowsStartup->setChecked(m_originalWindowsStartup);
+    desktop->addRow(m_windowsStartup);
+#endif
     check(desktop,tr("Connect to the last selected profile on startup"),u"remote/desktop/autoConnect"_s,true);
     check(desktop,tr("Start minimized"),u"remote/desktop/startMinimized"_s,false);
     check(desktop,tr("Keep window on top"),u"remote/desktop/alwaysOnTop"_s,false);
@@ -137,6 +143,13 @@ void SettingsDialog::accept()
     const auto theme = m_theme->pathText().trimmed();
     if (!theme.isEmpty() && (!QFileInfo(theme).isFile() || !theme.endsWith(u".qbtheme",Qt::CaseInsensitive)))
     { QMessageBox::warning(this,tr("Client settings"),tr("Choose an existing .qbtheme file, or clear the theme path.")); return; }
+#ifdef Q_OS_WIN
+    if ((m_windowsStartup->isChecked() != m_originalWindowsStartup) && !setWindowsStartup(m_windowsStartup->isChecked()))
+    {
+        QMessageBox::warning(this, tr("Client settings"), tr("Could not change Windows startup for this user."));
+        return;
+    }
+#endif
     QSettings settings;
     for (const auto &save : m_save) save(settings);
     settings.setValue(u"remote/theme"_s,theme);

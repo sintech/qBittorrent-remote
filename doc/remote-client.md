@@ -27,6 +27,11 @@ for the current user, offers Start menu and desktop shortcuts, and supports
 silent installation with `/S`. Updating and uninstalling preserve profiles and
 settings. Close the client before updating or uninstalling.
 
+To launch at Windows sign-in, enable **Start qBittorrent Remote on Windows
+start up** in the installer or under **Options > Desktop**. The setting applies
+to the current Windows user. **Start minimized** and **Connect to the last
+selected profile on startup** control what happens after launch.
+
 Use **Tools > Connection profiles** to add a named server, its Web UI URL
 (including a reverse-proxy prefix), username/password or API key, and folder
 mappings. **Save** stores changes; **Save and connect** connects the selected

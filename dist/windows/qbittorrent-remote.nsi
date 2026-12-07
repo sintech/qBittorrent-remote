@@ -8,11 +8,14 @@ RequestExecutionLevel user
 !include MUI2.nsh
 !include LogicLib.nsh
 !include FileFunc.nsh
+!include Sections.nsh
 !include WinVer.nsh
 !include x64.nsh
 
 !define APP_NAME "qBittorrent Remote"
 !define APP_EXE "qbittorrent-remote.exe"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define STARTUP_COMMAND '$\"$INSTDIR\${APP_EXE}$\"'
 !define INSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\qBittorrent Remote"
 !define CAPABILITIES "Software\qBittorrent\qBittorrent-remote\Capabilities"
 !define CLASSES "Software\Classes"
@@ -52,21 +55,6 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) The qBittorrent and qBittorrent 
 !addplugindir /x86-unicode "${PLUGIN_DIR}"
 
 Var PreviousDir
-
-Function .onInit
-  SetShellVarContext current
-  SetRegView 64
-  ${IfNot} ${RunningX64}
-  ${OrIfNot} ${AtLeastWaaS} 1809
-    MessageBox MB_OK|MB_ICONSTOP "${APP_NAME} requires 64-bit Windows 10 (version 1809) or later." /SD IDOK
-    SetErrorLevel 1
-    Quit
-  ${EndIf}
-  ReadRegStr $PreviousDir HKCU "${INSTALL_KEY}" "InstallLocation"
-  ${IfNot} ${FileExists} "$PreviousDir\uninstall.exe"
-    StrCpy $PreviousDir ""
-  ${EndIf}
-FunctionEnd
 
 Function ValidateInstallDirectory
   ${If} $PreviousDir != ""
@@ -151,6 +139,10 @@ Section /o "Desktop shortcut"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
+Section /o "Start ${APP_NAME} on Windows start up" StartupSection
+  WriteRegStr HKCU "${RUN_KEY}" "${APP_NAME}" "${STARTUP_COMMAND}"
+SectionEnd
+
 Section "Register as an option for .torrent files and magnet links"
   ; Keep these identifiers in sync with src/remote/activation.cpp.
   WriteRegStr HKCU "${CLASSES}\${TORRENT_ID}" "" "BitTorrent file (${APP_NAME})"
@@ -181,6 +173,26 @@ Section "Register as an option for .torrent files and magnet links"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
+Function .onInit
+  SetShellVarContext current
+  SetRegView 64
+  ${IfNot} ${RunningX64}
+  ${OrIfNot} ${AtLeastWaaS} 1809
+    MessageBox MB_OK|MB_ICONSTOP "${APP_NAME} requires 64-bit Windows 10 (version 1809) or later." /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  ReadRegStr $PreviousDir HKCU "${INSTALL_KEY}" "InstallLocation"
+  ${If} ${FileExists} "$PreviousDir\uninstall.exe"
+    ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
+    ${If} $0 == '$\"$PreviousDir\${APP_EXE}$\"'
+      !insertmacro SelectSection ${StartupSection}
+    ${EndIf}
+  ${Else}
+    StrCpy $PreviousDir ""
+  ${EndIf}
+FunctionEnd
+
 Function .onInstSuccess
   SetErrorLevel 0
 FunctionEnd
@@ -192,6 +204,10 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro CheckRunning
+  ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
+  ${If} $0 == "${STARTUP_COMMAND}"
+    DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
+  ${EndIf}
   ReadRegStr $0 HKCU "${CLASSES}\${TORRENT_ID}\shell\open\command" ""
   ${If} $0 == "${OPEN_COMMAND}"
     DeleteRegValue HKCU "Software\RegisteredApplications" "${APP_NAME}"

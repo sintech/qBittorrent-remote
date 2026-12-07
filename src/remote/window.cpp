@@ -190,11 +190,11 @@ Window::Window(QWidget *parent, QNetworkAccessManager *network)
     connect(m_ui->actionCloseWindow, &QAction::triggered, this, &QWidget::close);
     connect(m_ui->actionAbout, &QAction::triggered, this, [this]
     {
+        const auto projectUrl = u"https://github.com/sintech/qBittorrent-remote"_s;
         QMessageBox::about(this, tr("qBittorrent Remote"),
             tr("Remote frontend for qBittorrent 5.2.x / 5.3.x.\nUses the original qBittorrent window form. GPL v2 or later.")
                 .toHtmlEscaped().replace(u'\n', u"<br>"_s)
-            + u"<br><br><a href=\"https://github.com/sintech/qBittorrent-remote\">"_s
-            + tr("Project on GitHub").toHtmlEscaped() + u"</a>"_s);
+            + u"<br><br><a href=\"%1\">%1</a>"_s.arg(projectUrl));
     });
     connect(m_ui->actionDocumentation, &QAction::triggered, this, []
     { QDesktopServices::openUrl(QUrl(u"https://github.com/sintech/qBittorrent-remote/blob/master/doc/remote-client.md"_s)); });

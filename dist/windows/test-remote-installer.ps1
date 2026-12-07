@@ -6,6 +6,9 @@ $app = Join-Path $location 'qbittorrent-remote.exe'
 $uninstaller = Join-Path $location 'uninstall.exe'
 $settingsKey = 'HKCU:\Software\qBittorrent\qBittorrent-remote\remote'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\qBittorrent Remote'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startupName = 'qBittorrent Remote'
+$startupCommand = '"{0}"' -f $app
 $classes = 'HKCU:\Software\Classes'
 $torrentChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.torrent\UserChoice'
 $torrentCommand = "$classes\qBittorrent.Remote.Torrent\shell\open\command"
@@ -17,10 +20,21 @@ New-Item $settingsKey -Force | Out-Null
 Set-ItemProperty $settingsKey -Name InstallerSmokeTest -Value 'preserve settings'
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES = '1'
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null }
+Set-ItemProperty $runKey -Name qBittorrent -Value '"C:\Other\qbittorrent.exe"'
 foreach ($attempt in 'installation', 'upgrade') {
+    if ($attempt -eq 'upgrade') {
+        # Simulate enabling startup from Options between the two runs.
+        Set-ItemProperty $runKey -Name $startupName -Value $startupCommand
+    }
     # NSIS requires /D to be the last argument with the directory left unquoted.
     $result = Start-Process -FilePath $Setup -ArgumentList "/S /D=$location" -Wait -PassThru
     if ($result.ExitCode -ne 0) { throw "Silent $attempt failed with exit code $($result.ExitCode)." }
+    $startupValue = Get-ItemPropertyValue $runKey -Name $startupName -ErrorAction SilentlyContinue
+    if (($attempt -eq 'installation' -and $null -ne $startupValue) -or
+        ($attempt -eq 'upgrade' -and $startupValue -ne $startupCommand)) {
+        throw "The $attempt did not respect the startup setting."
+    }
     if ((Get-ItemPropertyValue $uninstallKey -Name InstallLocation) -ne $location) {
         throw "The $attempt did not register the install location."
     }
@@ -46,6 +60,10 @@ $marker = Join-Path $location 'unrelated-user-file.txt'
 Set-Content -LiteralPath $marker 'preserve this file'
 $result = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru
 if ($result.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($result.ExitCode)." }
+if ($null -ne (Get-ItemPropertyValue $runKey -Name $startupName -ErrorAction SilentlyContinue) -or
+    (Get-ItemPropertyValue $runKey -Name qBittorrent) -ne '"C:\Other\qbittorrent.exe"') {
+    throw 'Uninstall did not remove only the startup entry for Remote.'
+}
 foreach ($item in $app, (Join-Path $location 'platforms'), $uninstaller, $uninstallKey, $torrentCommand, $magnetCommand) {
     if (Test-Path -LiteralPath $item) { throw "Uninstall left $item behind." }
 }
